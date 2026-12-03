@@ -1,46 +1,27 @@
-# Convenient and Fair: Volleyball Tournament Scheduler
-
 COMP 560 final project. Big question:
 
 > Can a volleyball tournament be both convenient for teams and fair to the
 > strongest team, and what does each format trade to get there?
 
-- **Convenience (search).** Build single-day pool-play schedules on a court ×
+-  Build single-day pool-play schedules on a court ×
   time grid with uniform-cost search, A\*, weighted A\*, greedy best-first and
   simulated annealing, score them with an explicit cost function, and compare
   against a random baseline and the standard pool-sheet template.
-- **Fairness (simulation).** Simulate each tournament format thousands of times
+- Simulate each tournament format thousands of times
   with Elo-style set probabilities and measure how often the truly best team
   wins Gold.
 
-Research code, MIT license. Real VolleyLens data is included only if cleared
-and anonymized (see `data/real/README.md`); every other result runs from
+Real data from Volleylens.com is included and anonymized (see `data/real/README.md`); every other result runs from
 generated instances with fixed seeds.
 
-## Setup (Python 3.11)
-
-```bash
-python3.11 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt     # pinned deps + `pip install -e .`
-pytest -q                           # ~170 tests, about 15 s
-```
 
 ## Slides
 
-`slides/convenient-and-fair.pptx` (and `.pdf`): the 5-minute presentation, with speaker notes. Its numbers come from `results/`.
+Can be found in the slides folder, in both PDF and pptx format
 
-## Run
+## Report
 
-| What | Command | Output |
-| --- | --- | --- |
-| App | `streamlit run app/streamlit_app.py` | 4 tabs: build a schedule, compare methods, fairness, delays |
-| All experiments | `python -m experiments.run_all` | `results/*.csv`, `figures/*.png` (about 25 min on a laptop) |
-| One experiment | `python -m experiments.e6_tradeoff` | its CSV + figure |
-| Fairness demo (PR #1) | `python src/vsched/sim/tournament.py` | sanity checks + 16-team result |
-
-`run_all` is deterministic: experiments stop on node and move limits, not wall
-clock, so two runs give identical CSVs. Wall-clock runtimes go to
-`results/*_timing.csv`, which is not expected to match between runs.
+Can be found in the Report folder, both as a PDF and with the original Latex code/images that accompany it
 
 | # | Question | Files |
 | --- | --- | --- |
@@ -55,7 +36,7 @@ clock, so two runs give identical CSVs. Wall-clock runtimes go to
 All seeds and sizes are in `configs/experiments.yaml`; cost weights are in
 `configs/weights.yaml`.
 
-## The model
+## Model
 
 - **Teams** have an id, seed, rating (used only by the fairness simulator) and
   an optional coach.
@@ -94,15 +75,12 @@ weighted A\* by g + w·h, and greedy by h.
 - Greedy uses the basic h. With the full h, its idle term rises whenever a
   match is placed, and greedy stalls on plateaus.
 
-Simulated annealing is not in the course slides. It does local search over
-complete schedules: swap two cells, move a match to an empty cell, change a
-ref, or swap two pools' courts. Illegal moves are rejected. T is multiplied by
-0.995 every 100 moves, and the run restarts with several seeds.
+Simulated does local search over complete schedules: swap two cells, move a match
+to an empty cell, change a ref, or swap two pools' courts. Illegal moves are 
+rejected. T is multiplied by 0.995 every 100 moves, and the run restarts with
+several seeds.
 
 ### Fairness
-
-The fairness simulator was started in PR #1 (`sim/ratings.py`,
-`sim/tournament.py`) and generalized on top of it.
 
 - **Set probability**: P(A wins a set) = 1 / (1 + 10^(−(rA − rB)/400)).
 - **Pool matches**: best of 3, or 2 sets.
@@ -122,32 +100,21 @@ the real one events use. The 3-, 5- and 6-team sheets were derived from its
 structure (circle-method rounds; the ref is the free team with the fewest refs
 so far, never twice in a row) and are marked as such in the file.
 
-## Layout
-
-```
-configs/      weights.yaml, experiments.yaml
-data/         templates.json, real/ (anonymized divisions, if cleared)
-src/vsched/   model, roundrobin, cost, generator, baselines, methods, present, anonymize
-  search/     bestfirst (UCS/A*/wA*/greedy), heuristics, annealing, problem
-  sim/        ratings, tournament, fairness, durations
-app/          streamlit_app.py
-experiments/  e1–e7, run_all
-notes/        fairness-log.md
-results/ figures/ tests/
-```
-
-## Deploy
-
-On Streamlit Community Cloud, create an app from this repo with main file
-`app/streamlit_app.py` and Python 3.11. `requirements.txt` installs the
-package.
 
 ## Credits
 
 COMP 560 team project. Real-data baseline from VolleyLens (anonymized), used
 with permission.
 
-## Step-by-step: run it locally
+## Setup (Python 3.11)
+
+```bash
+python3.11 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt    
+pytest -q                           
+```
+
+## How to run it locally
 
 1. **Get the code**
    ```bash
