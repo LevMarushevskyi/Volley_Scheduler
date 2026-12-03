@@ -1,5 +1,10 @@
-COMP 560 final project. Big question:
+COMP 560 final project. 
+Lev Marushevskyi (PID: 730882474)
+Gabriel Great (PID: 730812763)
+Anthony Wang (PID: 730723637)
+Rajin Islam (PID: 730665026)
 
+Big question:
 > Can a volleyball tournament be both convenient for teams and fair to the
 > strongest team, and what does each format trade to get there?
 
