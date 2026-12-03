@@ -1,0 +1,339 @@
+\documentclass{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{subfigure}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{amsthm}
+
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+\usepackage[accepted]{icml2022}
+\makeatletter
+\renewcommand{\Notice@String}{\textit{COMP 560 Final Project, University of North Carolina at Chapel Hill, Fall 2026.}}
+\makeatother
+
+\graphicspath{{figures/}{../figures/}}
+
+\icmltitlerunning{Volley Scheduler: Scheduling and Fairness in Volleyball Pool Play}
+
+\begin{document}
+
+\twocolumn[
+\icmltitle{Volley Scheduler: Search-Based Scheduling and \\
+Monte Carlo Fairness Analysis for Volleyball Tournaments}
+
+\icmlsetsymbol{equal}{*}
+
+\begin{icmlauthorlist}
+\icmlauthor{Lev Marushevskyi (PID: 730882474)}{unc}
+\icmlauthor{Gabriel Great (PID: 730812763)}{unc}
+\icmlauthor{Anthony Wang (PID: 730723637)}{unc}
+\icmlauthor{Rajin Islam (PID: 730665026)}{unc}
+\end{icmlauthorlist}
+
+\icmlcorrespondingauthor{Lev Marushevskyi}{levmar@unc.edu}
+
+\icmlaffiliation{unc}{Department of Computer Science, University of North Carolina at Chapel Hill, Chapel Hill, NC, USA}
+
+\icmlkeywords{Sports scheduling, A* search, simulated annealing, Monte Carlo simulation, tournament design}
+
+\vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+One-day club volleyball tournaments split teams into small pools that play a round robin, then send the top finishers to a Gold bracket. Directors want a schedule that is easy on teams and a bracket that usually crowns the strongest team. We cast pool-play scheduling as search over a court-by-time grid with hard constraints and a weighted soft cost, and compare uniform-cost search, A*, weighted A*, greedy best-first search and simulated annealing against random placement and the standard pool-sheet template. For fairness, we simulate each format 10,000 times with Elo-style set probabilities and measure how often the truly best team wins Gold. A* with a consistent heuristic proves optimality on small instances with up to 62 times fewer expansions than a basic heuristic, but stalls at realistic sizes, where annealing beats the template on all 16 test instances and cuts mean cost by 35\%. Pool size and Gold cut move the best team's title odds by at most about 4 percentage points, while the spread of team strength moves them from about 20\% to 60\%. Smaller pools are far more convenient at almost no fairness cost, though teams play fewer matches.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+A typical club volleyball tournament runs in one day. Seeded teams are placed into pools of three to six, each pool plays a round robin on its own court, and teams not playing referee matches in their pool. Teams are then cut by pool finish into a Gold bracket and lower brackets. Directors build the day from fixed pool sheets, a printed order of matches and referees for each pool size \citep{usav2026gcm}, which ignore event details such as which teams share a coach.
+
+We ask whether a tournament can be convenient for every team and still fair to the strongest one, and what each format gives up to get there. We treat convenience as a search problem and fairness as a simulation problem. Our contributions are a formal model of single-day pool play with a weighted cost that encodes common director complaints; a best-first search family (UCS, A*, weighted A*, greedy) with two consistent heuristics, plus simulated annealing for instances too large to solve exactly; a Monte Carlo simulator for the best team's chance of winning Gold; and experiments covering optimality, scaling, weight sensitivity, fairness, the convenience/fairness trade-off and delay tolerance. Code and a Streamlit demo are at \url{https://github.com/LevMarushevskyi/Volley_Scheduler}, where \texttt{python -m experiments.\allowbreak run\_all} regenerates every table and figure.
+
+\section{Related Work}
+\label{sec:related}
+
+\textbf{Sports timetabling.} Scheduling round-robin competitions is a long-studied operations research problem. Surveys by \citet{kendall2010scheduling} and \citet{rasmussen2008round} cover well over a hundred papers, mostly multi-week professional leagues with travel and home/away constraints; \citet{vanbulck2020robinx} classify these problems and propose a shared data format. Our setting is a single day on a court-by-slot grid, with referee duty drawn from the pool and coach conflicts across pools. We found little published work on this event-level problem \citep[the closest are][]{knust2008scheduling,suksompong2016scheduling,duarte2007hybrid}; in practice directors use fixed pool sheets \citep{usav2026gcm}.
+
+\textbf{Tournament design and fairness.} A second line of work asks how well a format identifies the best competitor. \citet{ryvkin2008predictive} define the predictive power of a tournament as the probability of selecting the best player and compare contests, knockouts and round robins analytically and by simulation. \citet{scarf2009numerical} propose simulation-based metrics for comparing round-robin, knockout and hybrid designs, and \citet{devriesere2025tournament} review the field. We apply the same metric to volleyball's pool-then-bracket hybrid and pair it with each format's convenience cost.
+
+\textbf{Search.} We use uniform-cost search \citep{dijkstra1959note}, A* \citep{hart1968formal}, weighted A* \citep{pohl1970heuristic} and simulated annealing \citep{kirkpatrick1983optimization} as presented by \citet{russell2020artificial}, the Elo model \citep{elo1978rating} for set outcomes, and Kendall's $\tau_b$ \citep{kendall1938new,kendall1945treatment}, which allows ties in placement.
+
+\section{Problem Formulation}
+\label{sec:problem}
+
+An instance has $n$ teams with seeds, $C$ courts, and a day of $T = \lfloor (\text{end} - \text{start}) / L \rfloor$ slots for match length $L$. Teams are snake-seeded into pools of size $k \in \{3,\dots,6\}$ (for 12 teams and $k{=}4$: A = 1, 6, 7, 12; B = 2, 5, 8, 11; C = 3, 4, 9, 10). Each pool plays all $\binom{k}{2}$ matches. A pool stays on one court, and pools share a court only when there are more pools than courts. The exact searches keep this pool-to-court assignment fixed, so their optima are optimal for it; annealing may also swap two pools' courts. Some teams share a coach.
+
+A schedule assigns each match a court, a slot and a referee team. It is \emph{feasible} if every match appears exactly once, each court holds at most one match per slot, each team has at most one duty per slot, the referee belongs to the match's pool and is not playing, and every match falls inside the day.
+
+Among feasible schedules we minimize
+\begin{equation}
+\mathcal{C}(S) = \sum_{j} w_j\, c_j(S),
+\label{eq:cost}
+\end{equation}
+where the components $c_j$ are: idle slots between a team's first and last duty ($w{=}1$); each third or later consecutive match played ($w{=}5$); each second or later consecutive refereeing slot ($w{=}2$); per-pool referee imbalance, max minus min refs worked ($w{=}3$); each slot in which two teams with the same coach are both busy ($w{=}10$); and makespan in slots ($w{=}2$). The weights are our estimate of what directors complain about most; Section~\ref{sec:e3} tests them.
+
+\section{Approach}
+\label{sec:approach}
+
+\subsection{Best-first search}
+
+A single best-first loop fills the grid cell by cell in time order. A state holds the next (slot, court) cell, the set of placed matches and a per-team summary (last activity, consecutive plays and refs, refs worked). An action either places one of the court's remaining pool matches with a legal referee, or leaves the cell empty. UCS orders the frontier by $g$, A* by $g+h$, weighted A* by $g + w\,h$ with $w \in \{1.5, 2\}$, and greedy best-first by the basic $h$ alone.
+
+Two design choices matter. First, $g$ charges each penalty as soon as it becomes certain, including makespan, which is charged one slot at a time as the search opens slots with matches left. Final costs are unchanged, but without this UCS sees $g \approx 0$ everywhere and enumerates the full space. Second, the closed set merges states that differ only by relabeling coach-free teams within a pool, which is exact because the cost never depends on their names.
+
+We use two heuristics. The \emph{basic} heuristic is a makespan lower bound: a court with $R$ matches left needs at least $R$ more cells. The \emph{full} heuristic adds idle slots that are already certain but not yet charged, and a lower bound on each pool's final referee imbalance. Each term never overestimates, and no step lowers $h$ by more than the cost that step adds to $g$, so both heuristics are consistent and A* with a closed set returns an optimal schedule for the fixed court assignment. Our tests check that A* matches UCS on 20 tiny instances and that UCS matches brute force.
+
+\subsection{Simulated annealing}
+
+For larger instances we run simulated annealing over complete schedules, starting from the greedy solution. Each step proposes one move: swap two matches' cells on a court, move a match to an empty cell on its court, change a referee, or swap two pools' courts. Moves that break a hard constraint are rejected, and only the teams a move touches are rescored. Worse schedules are accepted with probability $e^{-\Delta/\Theta}$ \citep{metropolis1953equation}; the temperature $\Theta$ starts at the largest weight (10) and is multiplied by 0.995 every 100 moves. We keep the best of several restarts.
+
+\subsection{Baselines}
+
+\emph{Random} places shuffled matches in the first legal cell on their court with a random legal referee. \emph{Template} lays the standard pool sheet onto each court. The 4-team sheet is the one used at real VolleyLens events (with permission); we derived the 3-, 5- and 6-team sheets from its structure.
+
+\subsection{Fairness simulator}
+
+Each team has a hidden rating $r$. Team A wins a set against B with probability $1/(1 + 10^{-(r_A - r_B)/400})$, so a 200-point edge gives about 76\% per set. Pool matches are best of three. Standings use match wins, then set ratio, then head-to-head for a two-way tie, then a coin flip. Teams are cut into brackets by pool place (for example, Gold takes the top two of each pool), and each bracket is single elimination with pool winners seeded first and byes to the top seeds. Each run redraws all ratings from $\mathcal{N}(1500, \sigma^2)$. We report $P(\text{best team wins Gold})$ with a 95\% normal interval, Kendall's $\tau_b$ between true strength and final placement (Gold teams by round reached, then lower brackets, then remaining teams by pool place; ties allowed), and matches per team. As sanity checks, we ran 1,000 tournaments of 16 teams in four pools of four with fixed ratings: with all ratings equal, the nominal best team won 5.0\% $\pm$ 1.4 (chance is 6.25\%), and with ratings drawn at $\sigma{=}1000$ it won 98.9\% $\pm$ 0.6.
+
+\subsection{Delay replay}
+
+We replay schedules with lognormal match lengths (mean equal to the slot length, coefficient of variation 0.15). A match starts at its planned time or when its court, teams and referee are all free, whichever is later.
+
+\begin{figure*}[t]
+\vskip 0in
+\begin{center}
+\centerline{\includegraphics[width=0.72\textwidth]{e5_fairness.png}}
+\caption{E5: probability that the best of 24 teams wins Gold, by pool size and Gold cut, with snake seeding and 95\% intervals. Note the different y-axis ranges: the rating spread moves the outcome far more than the format does.}
+\label{fig:e5}
+\end{center}
+\vskip -0.38in
+\end{figure*}
+
+\section{Experiments}
+\label{sec:experiments}
+
+A seeded generator produces \emph{tiny} (3--6 teams), \emph{medium} (12--30 teams) and \emph{large} (30--36 teams) instances, with about 15\% of teams in same-coach pairs across pools. Searches stop on node limits, not wall-clock time, so every table regenerates exactly; the code has 167 automated tests.
+
+\subsection{E1: Optimality on tiny instances}
+
+On 20 tiny instances UCS proves the optimum, so we can measure each method's gap (Table~\ref{tab:e1}). Both A* variants, weighted A* with $w{=}1.5$ and annealing were optimal every time; weighted A* with $w{=}2$ missed twice. Greedy, random and the template were optimal on only 30\% of instances.
+
+\begin{table}[t]
+\caption{E1: gap to the optimum on 20 tiny instances. Nodes are mean expansions.}
+\label{tab:e1}
+\vskip 0.1in
+\begin{center}
+\begin{small}
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lcccr}
+\toprule
+Method & Mean gap & Max gap & \% opt. & Nodes \\
+\midrule
+UCS               & 0.0  & 0  & 100 & 509.0 \\
+A* (basic $h$)    & 0.0  & 0  & 100 & 313.2 \\
+A* (full $h$)     & 0.0  & 0  & 100 & 125.2 \\
+wA*, $w{=}1.5$ & 0.0 & 0 & 100 & 105.4 \\
+wA*, $w{=}2$   & 0.6 & 6 & 90  & 86.1 \\
+Greedy            & 11.7 & 29 & 30  & 7.8 \\
+Annealing         & 0.0  & 0  & 100 & -- \\
+Random            & 10.5 & 24 & 30  & -- \\
+Template          & 9.8  & 24 & 30  & -- \\
+\bottomrule
+\end{tabular}
+\end{small}
+\end{center}
+\vskip -0.1in
+\end{table}
+
+The heuristic matters most as instances grow. For one pool of five (10 matches), UCS did not finish within 300,000 expansions, A* with the basic heuristic needed 144,631, and A* with the full heuristic needed 2,320, a 62-fold reduction. For two pools of four (12 matches), only the full heuristic finished, in 713 expansions.
+
+
+\subsection{E2: Medium and large instances}
+
+We ran every method on 10 medium and 6 large instances, with A* and weighted A* capped at 25,000 expansions (at 150,000 they solved at most one more instance, no better than annealing) and annealing at 20,000 moves with 3 restarts. Exact search finished on only 3 of 16 instances, all with pools of three; there the optimum was 12, and annealing matched it twice and reached 17 once.
+
+Annealing had the lowest mean cost among methods that always finish, beating the template on all 16 instances (Figure~\ref{fig:e2}). Its mean cost was 69.6 against 107.8 for the template, a 35\% reduction, with a median runtime under one second. Greedy (102.6) beat the template on only half the instances. Table~\ref{tab:e2} shows that most of the template's cost comes from coach conflicts, which a fixed sheet cannot see: 59 of its 108 points. The template does best on what it was designed for: no team plays three in a row or referees twice in a row, and duty is the most even. Annealing gives some of that back and adds 1.75 slots to the day to nearly eliminate coach conflicts.
+
+\begin{figure}[t]
+\vskip 0in
+\begin{center}
+\centerline{\includegraphics[width=0.94\columnwidth]{e2_cost_by_method.png}}
+\caption{E2: schedule cost divided by the template's cost (dashed line), per instance (dots) and averaged over solved instances (bars), so the A* bars cover only the few pools-of-three instances they solved. Percentages show how often each method returned a schedule.}
+\label{fig:e2}
+\end{center}
+\vskip -0.3in
+\end{figure}
+
+\begin{table}[t]
+\caption{E2: mean cost components over the 16 medium and large instances. Imb.\ is referee imbalance. Components are raw counts; Total weights them before rounding (Idle $\times$1, 3-run $\times$5, 2-ref $\times$2, Imb.\ $\times$3, Coach $\times$10, Span $\times$2).}
+\label{tab:e2}
+\vskip 0.1in
+\begin{center}
+\begin{small}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & Idle & 3-run & 2-ref & Imb. & Coach & Span & Total \\
+\midrule
+Template  & 29.3 & 0.00 & 0.00 & 1.8 & 5.9 & 6.9 & 107.8 \\
+Random    & 31.3 & 3.88 & 4.69 & 8.4 & 5.4 & 6.9 & 153.3 \\
+Greedy    & 21.1 & 1.81 & 0.19 & 8.9 & 2.8 & 8.6 & 102.6 \\
+Annealing & 25.6 & 0.25 & 0.50 & 5.3 & 0.9 & 8.6 & 69.6 \\
+\bottomrule
+\end{tabular}
+\end{small}
+\end{center}
+\vskip -0.1in
+\end{table}
+
+\subsection{E3: Sensitivity to the weights}
+\label{sec:e3}
+
+Because the weights in Eq.~\ref{eq:cost} are a judgment call, we reran four methods on 8 medium instances under the default weights, an idle-heavy setting (idle 4, makespan 1) and a coach-heavy setting (coach 30, three-in-a-row 10). Annealing ranked first on average in all three (mean rank 1.12, 1.00 and 1.00 of 4), with greedy second and random last.
+
+\subsection{E5: Which formats are fairest?}
+
+We simulated 24-team events with pools of three, four or six, a Gold cut of the top one or top two per pool, snake or random pool assignment, and rating spreads $\sigma \in \{50, 150, 250\}$, with 10,000 runs per setting (Figure~\ref{fig:e5}). The spread dominates. With snake seeding, the best team won Gold 17--21\%, 44--47\% and 60--62\% of the time for $\sigma{=}50$, 150 and 250 (chance is 4.2\%). Within one spread, the six formats differ by at most 4.1 points, and many intervals overlap. Seeding had a clearer effect: snake pools gave a higher title rate than random pools in 17 of 18 settings (by up to 4.3 points) and a higher Kendall's $\tau_b$ in all 18 (by 0.03 to 0.15), meaning the whole final order tracks true strength better.
+
+
+\subsection{E6: The convenience/fairness trade-off}
+
+To put both goals on one plot, we built the pool-play schedule for a 24-team event (8 courts, 08:00--20:00, 45-minute matches) at each pool size with the best method that finishes, and simulated each format at $\sigma{=}150$ (Figure~\ref{fig:e6}). Pools of three reached an A*-proven optimum of 12 with no idle time or coach conflicts, by staggering same-coach pools across six slots (in a 3-team pool every team is busy every slot). For larger pools A* hit its 150,000-node limit, so the annealing costs of 79 (pools of four) and 168 (pools of six) are upper bounds. Fairness barely moved: 44--47\% across all six formats. What does change is volume: teams play 3.8 matches on average in pools of three and 6.8 in pools of six, a cost to paying families that the convenience score does not capture.
+
+\begin{figure}[t]
+\vskip 0in
+\begin{center}
+\centerline{\includegraphics[width=0.75\columnwidth]{e6_tradeoff.png}}
+\caption{E6: schedule cost (x) against the best team's chance of winning Gold (y) for six 24-team formats at $\sigma{=}150$. Costs for pools of 4 and 6 are annealing upper bounds.}
+\label{fig:e6}
+\end{center}
+\vskip -0.3in
+\end{figure}
+
+\subsection{E7: Running late}
+
+We replayed schedules for 6 medium instances 1,000 times each. Against its own planned end, the template ran 28.9 minutes over on average and finished within 15 minutes of plan only 23\% of the time, against 66\% for annealing and 94\% for greedy. Both plan longer days (about 10 slots against 8 for the template), which leaves room to absorb overruns. In absolute terms the template still ended first (499 minutes after start on average, against 601 for annealing and 610 for greedy). Our cost charges for exactly the extra length that protects a schedule from delays.
+
+
+\section{Limitations}
+\label{sec:limits}
+
+All scheduling results use generated instances: our pipeline for comparing against anonymized real VolleyLens divisions (E4) had no cleared data by the deadline. The weights are our estimate, and E3 tests only two alternatives. Exact search solved only the easiest instances, so the A* bars in Figure~\ref{fig:e2} are not typical. The fairness model gives each team one fixed rating with no fatigue or matchup effects, and snake seeding uses true ratings, which real directors only estimate, so its advantage is likely overstated. E6 uses one instance per pool size, and its costs are not normalized by the number of matches each format requires.
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+Annealing beat the standard pool sheet on every instance we tested and cut its mean weighted cost by 35\%, mostly by keeping same-coach teams apart. Exact A* is practical only for small events, where annealing matched its optimum on 22 of the 23 instances it solved in E1 and E2. On fairness, the format matters much less than how spread out the field is: in a typical field the strongest team wins Gold less than half the time. Directors can pick small pools for convenience without giving up meaningful fairness, as long as they accept fewer matches per team and leave slack for matches that run long.
+
+\def\UrlBreaks{\do\/\do-}
+\begin{thebibliography}{19}
+\providecommand{\natexlab}[1]{#1}
+
+\bibitem[Devriesere et~al.(2025)Devriesere, Csat{\'o}, and Goossens]{devriesere2025tournament}
+Devriesere, K., Csat{\'o}, L., and Goossens, D.
+\newblock Tournament design: A review from an operational research perspective.
+\newblock \emph{European Journal of Operational Research}, 324\penalty0 (1):\penalty0 1--21, 2025.
+
+\bibitem[Dijkstra(1959)]{dijkstra1959note}
+Dijkstra, E.~W.
+\newblock A note on two problems in connexion with graphs.
+\newblock \emph{Numerische Mathematik}, 1:\penalty0 269--271, 1959.
+
+\bibitem[Duarte et~al.(2007)Duarte, Ribeiro, and Urrutia]{duarte2007hybrid}
+Duarte, A.~R., Ribeiro, C.~C., and Urrutia, S.
+\newblock A hybrid {ILS} heuristic to the referee assignment problem with an embedded {MIP} strategy.
+\newblock In \emph{Hybrid Metaheuristics (HM 2007)}, volume 4771 of \emph{Lecture Notes in Computer Science}, pp.\ 82--95. Springer, 2007.
+
+\bibitem[Elo(1978)]{elo1978rating}
+Elo, A.~E.
+\newblock \emph{The Rating of Chessplayers, Past and Present}.
+\newblock Arco Publishing, New York, 1978.
+
+\bibitem[Hart et~al.(1968)Hart, Nilsson, and Raphael]{hart1968formal}
+Hart, P.~E., Nilsson, N.~J., and Raphael, B.
+\newblock A formal basis for the heuristic determination of minimum cost paths.
+\newblock \emph{IEEE Transactions on Systems Science and Cybernetics}, 4\penalty0 (2):\penalty0 100--107, 1968.
+
+\bibitem[Kendall et~al.(2010)Kendall, Knust, Ribeiro, and Urrutia]{kendall2010scheduling}
+Kendall, G., Knust, S., Ribeiro, C.~C., and Urrutia, S.
+\newblock Scheduling in sports: An annotated bibliography.
+\newblock \emph{Computers \& Operations Research}, 37\penalty0 (1):\penalty0 1--19, 2010.
+
+\bibitem[Kendall(1938)]{kendall1938new}
+Kendall, M.~G.
+\newblock A new measure of rank correlation.
+\newblock \emph{Biometrika}, 30\penalty0 (1/2):\penalty0 81--93, 1938.
+
+\bibitem[Kendall(1945)]{kendall1945treatment}
+Kendall, M.~G.
+\newblock The treatment of ties in ranking problems.
+\newblock \emph{Biometrika}, 33\penalty0 (3):\penalty0 239--251, 1945.
+
+\bibitem[Kirkpatrick et~al.(1983)Kirkpatrick, Gelatt, and Vecchi]{kirkpatrick1983optimization}
+Kirkpatrick, S., Gelatt, C.~D., and Vecchi, M.~P.
+\newblock Optimization by simulated annealing.
+\newblock \emph{Science}, 220\penalty0 (4598):\penalty0 671--680, 1983.
+
+\bibitem[Knust(2008)]{knust2008scheduling}
+Knust, S.
+\newblock Scheduling sports tournaments on a single court minimizing waiting times.
+\newblock \emph{Operations Research Letters}, 36\penalty0 (4):\penalty0 471--476, 2008.
+
+\bibitem[Metropolis et~al.(1953)Metropolis, Rosenbluth, Rosenbluth, Teller, and Teller]{metropolis1953equation}
+Metropolis, N., Rosenbluth, A.~W., Rosenbluth, M.~N., Teller, A.~H., and Teller, E.
+\newblock Equation of state calculations by fast computing machines.
+\newblock \emph{The Journal of Chemical Physics}, 21\penalty0 (6):\penalty0 1087--1092, 1953.
+
+\bibitem[Pohl(1970)]{pohl1970heuristic}
+Pohl, I.
+\newblock Heuristic search viewed as path finding in a graph.
+\newblock \emph{Artificial Intelligence}, 1\penalty0 (3--4):\penalty0 193--204, 1970.
+
+\bibitem[Rasmussen \& Trick(2008)Rasmussen and Trick]{rasmussen2008round}
+Rasmussen, R.~V. and Trick, M.~A.
+\newblock Round robin scheduling -- a survey.
+\newblock \emph{European Journal of Operational Research}, 188\penalty0 (3):\penalty0 617--636, 2008.
+
+\bibitem[Russell \& Norvig(2020)Russell and Norvig]{russell2020artificial}
+Russell, S. and Norvig, P.
+\newblock \emph{Artificial Intelligence: A Modern Approach}.
+\newblock Pearson, 4th edition, 2020.
+
+\bibitem[Ryvkin \& Ortmann(2008)Ryvkin and Ortmann]{ryvkin2008predictive}
+Ryvkin, D. and Ortmann, A.
+\newblock The predictive power of three prominent tournament formats.
+\newblock \emph{Management Science}, 54\penalty0 (3):\penalty0 492--504, 2008.
+
+\bibitem[Scarf et~al.(2009)Scarf, Yusof, and Bilbao]{scarf2009numerical}
+Scarf, P., Yusof, M.~M., and Bilbao, M.
+\newblock A numerical study of designs for sporting contests.
+\newblock \emph{European Journal of Operational Research}, 198\penalty0 (1):\penalty0 190--198, 2009.
+
+\bibitem[Suksompong(2016)]{suksompong2016scheduling}
+Suksompong, W.
+\newblock Scheduling asynchronous round-robin tournaments.
+\newblock \emph{Operations Research Letters}, 44\penalty0 (1):\penalty0 96--100, 2016.
+
+\bibitem[{USA Volleyball}(2026)]{usav2026gcm}
+{USA Volleyball}.
+\newblock Girls championship manual, 2026--2027 season (revised {O}ctober 2026): Pool play sequence, pp.\ 27--28, 2026.
+\newblock \url{https://usavolleyball.org/wp-content/uploads/2026/11/2026-2027-USAV-Girls-Championship-Manual.pdf}.
+
+\bibitem[Van~Bulck et~al.(2020)Van~Bulck, Goossens, Sch{\"o}nberger, and Guajardo]{vanbulck2020robinx}
+Van~Bulck, D., Goossens, D., Sch{\"o}nberger, J., and Guajardo, M.
+\newblock {RobinX}: A three-field classification and unified data format for round-robin sports timetabling.
+\newblock \emph{European Journal of Operational Research}, 280\penalty0 (2):\penalty0 568--580, 2020.
+
+\end{thebibliography}
+
+\end{document}
